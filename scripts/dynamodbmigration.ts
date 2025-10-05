@@ -73,9 +73,38 @@ async function createChatMessagesTable() {
   }
 }
 
+async function createAnalyticsCacheTable() {
+  const params = {
+    TableName: "analytics-cache",
+    AttributeDefinitions: [
+      { AttributeName: "requestId", AttributeType: ScalarAttributeType.S },
+    ],
+    KeySchema: [
+      { AttributeName: "requestId", KeyType: KeyType.HASH },
+    ],
+    BillingMode: "PAY_PER_REQUEST" as const,
+  };
+
+  try {
+    const command = new CreateTableCommand(params);
+    const response = await ddbDocClient.send(command);
+    console.log("analytics-cache table created:", response.TableDescription?.TableName);
+
+    // Enable TTL after table creation
+    console.log("Note: Enable TTL on 'ttl' attribute in AWS Console for auto-deletion of old cache");
+  } catch (err: any) {
+    if (err.name === "ResourceInUseException") {
+      console.log("analytics-cache table already exists, not recreating.");
+    } else {
+      console.error("Error creating analytics-cache table:", err);
+    }
+  }
+}
+
 export async function initDynamoDB() {
   await createTableIfNotExists("ChatSessions", createChatSessionsTable);
   await createTableIfNotExists("ChatMessages", createChatMessagesTable);
+  await createTableIfNotExists("analytics-cache", createAnalyticsCacheTable);
 }
 
 initDynamoDB();

@@ -64,20 +64,79 @@ export default function Reports() {
       const start = format(dateRange.from, "yyyy-MM-dd");
       const end = format(dateRange.to, "yyyy-MM-dd");
 
-      const [usersRes, questsRes, forumRes, practitionersRes] =
-        await Promise.all([
-          fetch(`/api/analytics/users?startDate=${start}&endDate=${end}`),
-          fetch(`/api/analytics/quests?startDate=${start}&endDate=${end}`),
-          fetch(`/api/analytics/forums?startDate=${start}&endDate=${end}`),
-          fetch(
-            `/api/analytics/practitioners?startDate=${start}&endDate=${end}`
-          ),
-        ]);
+      // ========== Server-architecture approach (Old - Direct API) ==========
+      // const [usersRes, questsRes, forumRes, practitionersRes] =
+      //   await Promise.all([
+      //     fetch(`/api/analytics/users?startDate=${start}&endDate=${end}`),
+      //     fetch(`/api/analytics/quests?startDate=${start}&endDate=${end}`),
+      //     fetch(`/api/analytics/forums?startDate=${start}&endDate=${end}`),
+      //     fetch(
+      //       `/api/analytics/practitioners?startDate=${start}&endDate=${end}`
+      //     ),
+      //   ]);
+      // const users = await usersRes.json();
+      // const quests = await questsRes.json();
+      // const forum = await forumRes.json();
+      // const practitioners = await practitionersRes.json();
 
-      const users = await usersRes.json();
-      const quests = await questsRes.json();
-      const forum = await forumRes.json();
-      const practitioners = await practitionersRes.json();
+      // ========== Serverless-architecture approach (New - Async SQS + DynamoDB) ==========
+      const PUBLISHER_API = "https://qvqzg40j8f.execute-api.us-east-1.amazonaws.com";
+      const RETRIEVER_API = "https://bsa4k2smi6.execute-api.us-east-1.amazonaws.com";
+
+      // Step 1: Request analytics (all 4 types)
+      const [usersReq, questsReq, forumReq, practitionersReq] = await Promise.all([
+        fetch(`${PUBLISHER_API}/analytics/users?startDate=${start}&endDate=${end}`),
+        fetch(`${PUBLISHER_API}/analytics/quests?startDate=${start}&endDate=${end}`),
+        fetch(`${PUBLISHER_API}/analytics/forums?startDate=${start}&endDate=${end}`),
+        fetch(`${PUBLISHER_API}/analytics/practitioners?startDate=${start}&endDate=${end}`),
+      ]);
+
+      const usersRequestId = (await usersReq.json()).requestId;
+      const questsRequestId = (await questsReq.json()).requestId;
+      const forumRequestId = (await forumReq.json()).requestId;
+      const practitionersRequestId = (await practitionersReq.json()).requestId;
+
+      // Step 2: Wait for processing
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+
+      // Step 3: Fetch results from cache
+      const [usersRes, questsRes, forumRes, practitionersRes] = await Promise.all([
+        fetch(`${RETRIEVER_API}/analytics/results/${usersRequestId}`),
+        fetch(`${RETRIEVER_API}/analytics/results/${questsRequestId}`),
+        fetch(`${RETRIEVER_API}/analytics/results/${forumRequestId}`),
+        fetch(`${RETRIEVER_API}/analytics/results/${practitionersRequestId}`),
+      ]);
+
+      const usersData = await usersRes.json();
+      const questsData = await questsRes.json();
+      const forumData = await forumRes.json();
+      const practitionersData = await practitionersRes.json();
+
+      console.log('🔍 Users:', usersData);
+      console.log('🔍 Quests:', questsData);
+      console.log('🔍 Forums:', forumData);
+      console.log('🔍 Practitioners:', practitionersData);
+
+      // Map snake_case to camelCase for frontend
+      const users = (usersData.results || []).map((item: any) => ({
+        date: item.date,
+        userGrowth: parseInt(item.user_growth || item.userGrowth || '0')
+      }));
+
+      const quests = (questsData.results || []).map((item: any) => ({
+        date: item.date,
+        statuses: item.statuses || []
+      }));
+
+      const forum = (forumData.results || []).map((item: any) => ({
+        date: item.date,
+        forumActivity: parseInt(item.forum_activity || item.forumActivity || '0')
+      }));
+
+      const practitioners = (practitionersData.results || []).map((item: any) => ({
+        status: item.status,
+        count: parseInt(item.count || '0')
+      }));
 
       const merged = users.map((u: any) => {
         // normalize both dates to yyyy-MM-dd before comparing
